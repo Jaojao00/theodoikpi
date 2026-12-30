@@ -41,11 +41,14 @@ function parseNumber(val: unknown): number | null {
   return Number.isFinite(num) ? num : null;
 }
 
-export function parseTimesheetFile(buffer: ArrayBuffer): {
+export function parseTimesheetFile(input: ArrayBuffer | string): {
   timesheets: TimesheetRow[];
   discoveredEmployees: Employee[];
 } {
-  const wb = XLSX.read(buffer, { type: 'array' });
+  const wb =
+    typeof input === 'string'
+      ? XLSX.read(input, { type: 'string' })
+      : XLSX.read(input, { type: 'array' });
   const sheetName =
     wb.SheetNames.find((n) => n.toUpperCase().includes('TIME')) || wb.SheetNames[0];
   const ws = wb.Sheets[sheetName];
@@ -127,8 +130,11 @@ export function parseTimesheetFile(buffer: ArrayBuffer): {
   return { timesheets, discoveredEmployees: Array.from(empMap.values()) };
 }
 
-export function parseScheduleFile(buffer: ArrayBuffer, month: string): ScheduleRow[] {
-  const wb = XLSX.read(buffer, { type: 'array' });
+export function parseScheduleFile(input: ArrayBuffer | string, month: string): ScheduleRow[] {
+  const wb =
+    typeof input === 'string'
+      ? XLSX.read(input, { type: 'string' })
+      : XLSX.read(input, { type: 'array' });
   const sheetName =
     wb.SheetNames.find((n) => n.toUpperCase().includes('LỊCH') || n.toUpperCase().includes('LICH')) ||
     wb.SheetNames[0];
@@ -191,8 +197,11 @@ export function parseScheduleFile(buffer: ArrayBuffer, month: string): ScheduleR
   return schedules;
 }
 
-export function parseLeaveFile(buffer: ArrayBuffer): LeaveRequest[] {
-  const wb = XLSX.read(buffer, { type: 'array' });
+export function parseLeaveFile(input: ArrayBuffer | string): LeaveRequest[] {
+  const wb =
+    typeof input === 'string'
+      ? XLSX.read(input, { type: 'string' })
+      : XLSX.read(input, { type: 'array' });
   const sheetName =
     wb.SheetNames.find((n) => n.toUpperCase().includes('NGHỈ') || n.toUpperCase().includes('NGHI')) ||
     wb.SheetNames[0];

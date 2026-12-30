@@ -8,7 +8,9 @@ import {
   Database,
   Download,
   FileSpreadsheet,
+  Link2,
   Lock,
+  RefreshCw,
   Settings2,
   ShieldCheck,
   Upload,
@@ -59,6 +61,19 @@ export default function KpiDashboardPage() {
   const [filterType, setFilterType] = useState<'ALL' | 'MINI_FAIL' | 'CP_FAIL' | 'OFF_RISK'>('ALL');
   const [toast, setToast] = useState<string>('');
   const [loaded, setLoaded] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [showSheetLinks, setShowSheetLinks] = useState(false);
+  const [sheetLinks, setSheetLinks] = useState({
+    timesheetUrl:
+      'https://docs.google.com/spreadsheets/d/1It97ufF2Uh1vhtQmQPmQjaL1NjoEXhmYf9fiONl-Fis/edit?usp=drivesdk',
+    timesheetSheet: 'TIME SHEET',
+    scheduleUrl:
+      'https://docs.google.com/spreadsheets/d/1It97ufF2Uh1vhtQmQPmQjaL1NjoEXhmYf9fiONl-Fis/edit?usp=drivesdk',
+    scheduleSheet: 'LỊCH THÁNG 12',
+    leaveUrl:
+      'https://docs.google.com/spreadsheets/d/1It97ufF2Uh1vhtQmQPmQjaL1NjoEXhmYf9fiONl-Fis/edit?usp=drivesdk',
+    leaveSheet: 'XIN NGHỈ',
+  });
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -79,10 +94,73 @@ export default function KpiDashboardPage() {
       setSchedules(sch);
       setLeaves(lv);
       setConfigs(cfgs);
+      try {
+        const savedLinks = localStorage.getItem('theodoikpi_sheet_links');
+        if (savedLinks) setSheetLinks(JSON.parse(savedLinks));
+      } catch {
+        // ignore
+      }
       setLoaded(true);
     }
     loadAll();
   }, []);
+
+  const handleSyncGoogleSheets = async () => {
+    setSyncing(true);
+    try {
+      localStorage.setItem('theodoikpi_sheet_links', JSON.stringify(sheetLinks));
+
+      const fetchCsv = async (url: string, sheet: string, defaultGid: string) => {
+        const q = new URLSearchParams({ url, sheet, defaultGid });
+        const res = await fetch(`/api/gsheet?${q.toString()}`);
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: 'Lỗi đồng bộ Google Sheet' }));
+          throw new Error(err.error || 'Lỗi đồng bộ Google Sheet');
+        }
+        return await res.text();
+      };
+
+      const [tsCsv, schCsv, lvCsv] = await Promise.all([
+        fetchCsv(sheetLinks.timesheetUrl, sheetLinks.timesheetSheet, '0'),
+        fetchCsv(sheetLinks.scheduleUrl, sheetLinks.scheduleSheet, '559463204'),
+        fetchCsv(sheetLinks.leaveUrl, sheetLinks.leaveSheet, '1111774858'),
+      ]);
+
+      const { timesheets: parsedTs, discoveredEmployees } = parseTimesheetFile(tsCsv);
+      const parsedSch = parseScheduleFile(schCsv, month);
+      const parsedLeaves = parseLeaveFile(lvCsv);
+
+      await Promise.all([
+        putManyToStore('timesheets', parsedTs),
+        putManyToStore('schedules', parsedSch),
+        putManyToStore('leaves', parsedLeaves),
+      ]);
+
+      const existingIds = new Set(employees.map((e) => e.opsId.toUpperCase()));
+      const newEmps = discoveredEmployees.filter((e) => !existingIds.has(e.opsId.toUpperCase()));
+      if (newEmps.length > 0) {
+        await putManyToStore('employees', newEmps);
+      }
+
+      const [allEmps, allTs, allSch, allLeaves] = await Promise.all([
+        getAllFromStore<Employee>('employees'),
+        getAllFromStore<TimesheetRow>('timesheets'),
+        getAllFromStore<ScheduleRow>('schedules'),
+        getAllFromStore<LeaveRequest>('leaves'),
+      ]);
+      setEmployees(allEmps);
+      setTimesheets(allTs);
+      setSchedules(allSch);
+      setLeaves(allLeaves);
+      showToast(
+        `Đã đồng bộ: ${parsedTs.length} Time Sheet, ${parsedSch.length} Lịch, ${parsedLeaves.length} Xin nghỉ!`
+      );
+    } catch (err) {
+      showToast((err as Error).message);
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const currentConfig = useMemo<KpiConfig>(() => {
     return configs.find((c) => c.month === month) || getDefaultConfig(month);
@@ -220,6 +298,23 @@ export default function KpiDashboardPage() {
             </div>
 
             <button
+              onClick={handleSyncGoogleSheets}
+              disabled={syncing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+              {syncing ? 'Đang đồng bộ...' : 'Đồng bộ Google Sheets'}
+            </button>
+
+            <button
+              onClick={() => setShowSheetLinks((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-indigo-50 text-indigo-700 rounded-lg hover:bg-indigo-100"
+              title="Cấu hình link Google Sheets"
+            >
+              <Link2 className="w-4 h-4" /> Link Sheets
+            </button>
+
+            <button
               onClick={() =>
                 exportFullWorkbook(summaryRows, timesheets, schedules, leaves, currentConfig)
               }
@@ -251,6 +346,44 @@ export default function KpiDashboardPage() {
             </label>
           </div>
         </div>
+
+        {showSheetLinks && (
+          <div className="max-w-[1600px] mx-auto px-4 py-3 bg-indigo-50/70 border-t border-indigo-100 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 block">
+                Link Time Sheet (Tab: {sheetLinks.timesheetSheet})
+              </label>
+              <input
+                type="text"
+                value={sheetLinks.timesheetUrl}
+                onChange={(e) => setSheetLinks({ ...sheetLinks, timesheetUrl: e.target.value })}
+                className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 block">
+                Link Lịch làm việc (Tab: {sheetLinks.scheduleSheet})
+              </label>
+              <input
+                type="text"
+                value={sheetLinks.scheduleUrl}
+                onChange={(e) => setSheetLinks({ ...sheetLinks, scheduleUrl: e.target.value })}
+                className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-semibold text-slate-700 block">
+                Link Xin Off / Nghỉ (Tab: {sheetLinks.leaveSheet})
+              </label>
+              <input
+                type="text"
+                value={sheetLinks.leaveUrl}
+                onChange={(e) => setSheetLinks({ ...sheetLinks, leaveUrl: e.target.value })}
+                className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+          </div>
+        )}
 
         {/* Navigation Tabs */}
         <div className="max-w-[1600px] mx-auto px-4 flex gap-1 overflow-x-auto border-t border-slate-100">
